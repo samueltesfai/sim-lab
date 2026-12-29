@@ -19,6 +19,7 @@ simlab-viz = "simlab.viz_cli:main"
 
 [dependency-groups]
 dev = [
+    "pre-commit>=4.7.0",
     "pytest>=9.0.2",
     "pytest-mock>=3.14.0",
 ]
