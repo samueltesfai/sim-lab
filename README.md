@@ -34,3 +34,19 @@ No visualization; writes a self-contained, reproducible run artifact (`manifest.
 simlab-run --config configs/default.yaml --steps 500
 ```
 </content>
+
+## Development
+
+Development uses [uv](https://docs.astral.sh/uv/). The pre-commit hooks need it too.
+
+```bash
+uv sync                       # install the project and dev tools
+uv run pre-commit install     # once per clone: run checks on every commit
+uv run pytest                 # run the tests
+```
+
+To work on the [investigation notebooks](notebooks/README.md), also install their dependencies:
+
+```bash
+uv sync --group notebook
+```
