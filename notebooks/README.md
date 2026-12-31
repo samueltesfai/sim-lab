@@ -1,29 +1,32 @@
 # Investigation notebooks
 
-Each notebook in this directory is one dated, self-contained investigation against a specific kernel commit -- a sweep over configuration, an analysis of behavior, or a comparison against a prior baseline. Notebooks are never edited in place once committed; a follow-up investigation (e.g. against a changed kernel) gets its own new `<date>-<slug>.ipynb` file so the series stays a readable history of how the simulation's behavior has evolved, without digging through git blame on a single mutated file.
+Each notebook here is one dated, self-contained investigation of the simulation kernel. Notebooks are never edited in place once merged to `main`: a follow-up gets its own `<date>-<slug>.ipynb`, so the series stays a readable history of how the kernel's behavior has evolved.
 
 ## Starting a new investigation
 
-Each notebook answers its own question and is free to structure itself however that requires -- which diagnostics to run, in what order, with what commentary. What's shared across investigations is the mechanical, non-narrative code: `sweep_utils.py` (right here in this directory, so `import sweep_utils` works directly -- Jupyter's kernel cwd is the notebook's own directory) holds it, kept separate from the simulation kernel in `src/simlab` since none of it is used by the CLI or by a single `execute_run()` call -- it exists purely to orchestrate and compare many runs for notebook analysis, sparing every investigation from reimplementing (or silently redoing slightly wrong) the same logic.
+Structure each notebook however its question requires. The only shared convention is to call `reproducibility_header()` from `sweep_utils.py` first, so the notebook records which code it ran on.
 
-- `reproducibility_header(experiment_name)` -- call this first; it records which code the notebook ran on (see below).
-- `expand_ofat_scenarios(baseline_cfg, axes)` / `run_sweep(scenarios, seeds, steps)` -- build and execute a sweep.
-- `between_scenario_variance_share(df, metric)` -- scenario-vs-seed variance decomposition.
-- `predictability_probe(df, feature_cols, regression_targets, binary_target)` -- grouped-CV linear/random-forest probe. Requires the `notebook` uv dependency group (`uv run --group notebook ...`).
-- `plot_variance_shares` / `plot_parameter_response` / `plot_predictability` -- matching plots.
+`sweep_utils.py` also holds helpers from earlier investigations. Use whichever fit; none are required, and they may not suit every question. Write new analysis code in the notebook first, and move it into `sweep_utils.py` only once a second notebook needs it.
 
-See `2026-08-08-baseline-behavior-sweep.ipynb` for a worked example, or `sweep_utils.py` for full function docs. If a new investigation needs a pattern that isn't in there yet (e.g. Latin-hypercube sampling instead of OFAT), write it in the notebook first -- only promote it into `sweep_utils.py` once a second notebook actually needs the same thing, so the module doesn't accumulate speculative generality ahead of real reuse.
+Notebooks need the `notebook` dependency group:
+
+```bash
+uv sync --group notebook
+```
 
 ## Which kernel a notebook ran on
 
-The reproducibility header records `kernel_version`, git's hash of the contents of `src/simlab`. It identifies the kernel's files rather than a commit, so squash merges, rebases, and commits that don't touch the kernel leave it unchanged. Two notebooks with the same `kernel_version` ran on identical kernel code.
+The header records `kernel_version`, git's hash of the contents of `src/simlab`. It identifies the kernel's files rather than a commit, so squash merges, rebases, and commits that don't touch the kernel leave it unchanged.
 
-A kernel change and the notebook investigating it can share a PR. Commit the kernel change before running the notebook; otherwise the hash is marked `(uncommitted changes)` and doesn't describe the code that ran. Before merging, compare the notebook's `kernel_version` with `git rev-parse HEAD:src/simlab`. If they differ, the kernel changed after the notebook ran: rerun it, unless the change can't affect behavior (a comment, say). Nothing enforces this.
+A kernel change and the notebook investigating it can share a PR:
+
+1. Commit the kernel change before running the notebook. Otherwise the hash is marked `(uncommitted changes)` and doesn't describe the code that ran.
+2. Before merging, compare the notebook's `kernel_version` with `git rev-parse HEAD:src/simlab`. If they differ, rerun the notebook, unless the change can't affect behavior (a comment, say).
 
 ## Index
 
-Each notebook's own reproducibility header (its first code cells) records the git branch, commit, and kernel version it was run against -- that's the authoritative version record. The table below is just an index for finding and skimming prior investigations; add a row whenever a new notebook lands.
+Add a row for each new notebook.
 
-| Date | Notebook | Kernel commit | Finding |
+| Date | Notebook | Kernel version | Finding |
 |---|---|---|---|
-| 2026-08-08 | [baseline-behavior-sweep](2026-08-08-baseline-behavior-sweep.ipynb) | `8d8e5bf` | With any truth-grounded channel present, the kernel converges to truth-aligned consensus in 100% of 240 runs across a broad OFAT + interaction grid; social parameters (bounded confidence, dynamic trust) are mechanically active but outcome-dormant in that regime, and only produce persistent disagreement once the truth-grounded channel is removed entirely. |
+| 2026-08-08 | [baseline-behavior-sweep](2026-08-08-baseline-behavior-sweep.ipynb) | `7ee1cdc` | Access to the truth shaped outcomes far more than social influence did. When agents could observe and verify, every run ended close to the truth; social settings changed how agents got there (communication, trust, convergence time) but barely how accurate they ended up. When they could do neither, disagreement persisted in every run. The action-scoring rules also limit social influence: `BROADCAST` can never be chosen, and `COMMUNICATE` favors the neighbors most likely to reject a message when confidence bounds are narrow. Partial or unequal access to the truth is untested. |
