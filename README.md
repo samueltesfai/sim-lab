@@ -10,6 +10,39 @@ See [`docs/model.md`](docs/model.md) for the full belief-update model and [`docs
 
 ---
 
+## Investigations
+
+SimLab uses reproducible computational experiments to investigate how
+individual decision rules, information availability, and network
+interactions influence collective belief dynamics.
+
+### [Baseline Behavior Sweep](notebooks/2026-08-08-baseline-behavior-sweep.ipynb)
+
+An exploratory investigation spanning 26 simulation configurations,
+260 runs, and 78,000 simulation steps.
+
+The investigation examines behavioral diversity, parameter sensitivity,
+stochastic variability, and outcome predictability through variance
+decomposition and machine learning with grouped cross-validation.
+
+Key findings:
+
+- Access to independent evidence dominated final belief accuracy across
+  the tested configurations.
+- When agents had independent evidence, social mechanisms influenced
+  communication, trust, and convergence dynamics but had little effect
+  on final accuracy.
+- Removing independent evidence produced persistent disagreement.
+- Under the tested scoring rules, broadcasting was never selected because
+  individual communication consistently outscored it whenever neighbors
+  were available.
+- Linear and random forest models struggled to generalize to unseen
+  configurations across most prediction targets. Limited configuration
+  coverage remains a possible explanation.
+
+See the [investigation index](notebooks/README.md) for the notebook
+series and reproducibility workflow.
+
 ## Getting Started
 
 ```bash
@@ -33,4 +66,19 @@ No visualization; writes a self-contained, reproducible run artifact (`manifest.
 ```bash
 simlab-run --config configs/default.yaml --steps 500
 ```
-</content>
+
+## Development
+
+Development uses [uv](https://docs.astral.sh/uv/). The pre-commit hooks need it too.
+
+```bash
+uv sync                       # install the project and dev tools
+uv run pre-commit install     # once per clone: run checks on every commit
+uv run pytest                 # run the tests
+```
+
+To work on the [investigation notebooks](notebooks/README.md), also install their dependencies:
+
+```bash
+uv sync --group notebook
+```
