@@ -33,7 +33,6 @@ No visualization; writes a self-contained, reproducible run artifact (`manifest.
 ```bash
 simlab-run --config configs/default.yaml --steps 500
 ```
-</content>
 
 ## Development
 
