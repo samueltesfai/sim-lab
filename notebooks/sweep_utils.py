@@ -49,31 +49,33 @@ def _git(*args: str) -> str:
     ).stdout.strip()
 
 
-def _is_ancestor_of_main(commit: str) -> bool:
-    result = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", commit, "main"],
-        capture_output=True,
-        text=True,
-    )
-    return result.returncode == 0
-
-
 def _is_clean(pathspec: str) -> bool:
     return _git("status", "--porcelain", "--", pathspec) == ""
 
 
+def _kernel_version() -> str:
+    """Git's hash of the committed contents of ``src/simlab``.
+
+    Identifies the kernel's files rather than a commit, so it is unchanged by
+    squash merges, rebases, and commits that don't touch the kernel.
+    """
+    version = _git("rev-parse", "HEAD:src/simlab")
+    # ":/" anchors the pathspec to the repo root regardless of the caller's
+    # cwd (typically notebooks/), which a plain "src/simlab" would silently
+    # miss.
+    if not _is_clean(":/src/simlab"):
+        version += " (uncommitted changes)"
+    return version
+
+
 def reproducibility_header(experiment_name: str) -> dict[str, Any]:
     """Print and return the standard investigation-notebook reproducibility
-    checkpoint: which kernel version produced the notebook's results.
+    header: which code produced the notebook's results.
 
-    ``kernel_commit`` is the most recent commit touching ``src/simlab``, not
-    ``git_commit`` (``HEAD``, which also includes this notebook's own
-    not-yet-merged commit -- checking that would be circular, since it can't
-    be on ``main`` before its own PR merges). ``kernel_commit_on_main`` is
-    only true once that kernel commit is both reachable from ``main`` and
-    ``src/simlab`` has no uncommitted changes -- see ``notebooks/README.md``
-    for the rule this backs: only commit a dated notebook once this prints
-    ``True``.
+    ``kernel_version`` is the field to compare between notebooks, or against
+    ``git rev-parse HEAD:src/simlab``: equal values mean identical kernel
+    files. The header is informational and enforces nothing -- see
+    ``notebooks/README.md``.
 
     :param experiment_name: This notebook's own identifier, conventionally
         matching its filename (``notebooks/<date>-<slug>.ipynb``)
@@ -81,29 +83,12 @@ def reproducibility_header(experiment_name: str) -> dict[str, Any]:
     :return: The printed fields, keyed the same as what's printed
     :rtype: dict[str, Any]
     """
-    git_branch = _git("rev-parse", "--abbrev-ref", "HEAD")
-    git_commit = _git("rev-parse", "HEAD")
-    git_dirty = bool(_git("status", "--porcelain"))
-    # ":/" anchors the pathspec to the repo root regardless of the caller's
-    # cwd (typically notebooks/), which a plain "src/simlab" would silently
-    # miss.
-    kernel_commit = _git("log", "-1", "--format=%H", "--", ":/src/simlab")
-    kernel_path_clean = _is_clean(":/src/simlab")
-    kernel_commit_on_main = (
-        bool(kernel_commit)
-        and kernel_path_clean
-        and _is_ancestor_of_main(kernel_commit)
-    )
-
     header = {
         "experiment_name": experiment_name,
         "executed_at_utc": datetime.now(timezone.utc).isoformat(),
-        "git_branch": git_branch,
-        "git_commit": git_commit,
-        "git_dirty": git_dirty,
-        "kernel_commit": kernel_commit,
-        "kernel_path_clean": kernel_path_clean,
-        "kernel_commit_on_main": kernel_commit_on_main,
+        "git_branch": _git("rev-parse", "--abbrev-ref", "HEAD"),
+        "git_commit": _git("rev-parse", "HEAD"),
+        "kernel_version": _kernel_version(),
         "schema_version": SCHEMA_VERSION,
     }
 
@@ -111,19 +96,6 @@ def reproducibility_header(experiment_name: str) -> dict[str, Any]:
     print("Notebook reproducibility header")
     for key, value in header.items():
         print(f"  {key:<{width}}: {value}")
-
-    if not kernel_path_clean:
-        print()
-        print("WARNING: src/simlab has uncommitted changes. The code actually")
-        print("exercised by this run may not match kernel_commit at all -- commit")
-        print("or discard those changes and rerun this cell before trusting")
-        print("kernel_commit_on_main.")
-    elif not kernel_commit_on_main:
-        print()
-        print("WARNING: kernel_commit is not reachable from main. Do not commit this")
-        print("notebook to notebooks/ until the kernel code it exercised")
-        print("has actually merged to main -- rerun this cell after that merge to")
-        print("confirm a stable, permanent commit reference.")
 
     return header
 

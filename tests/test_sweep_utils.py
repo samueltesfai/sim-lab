@@ -16,6 +16,7 @@ import pytest
 # collection when running the base test suite without that group.
 pytest.importorskip("sklearn")
 
+import sweep_utils  # noqa: E402
 from simlab._merge import deep_merge  # noqa: E402
 from simlab.runner import SCHEMA_VERSION  # noqa: E402
 from sweep_utils import (  # noqa: E402
@@ -230,14 +231,22 @@ def test_reproducibility_header_returns_expected_keys(capsys):
 
     assert header["experiment_name"] == "test-experiment"
     assert isinstance(header["git_commit"], str) and len(header["git_commit"]) == 40
-    assert isinstance(header["git_dirty"], bool)
-    assert isinstance(header["kernel_path_clean"], bool)
-    assert isinstance(header["kernel_commit_on_main"], bool)
+    assert len(header["kernel_version"].split()[0]) == 40
     assert header["schema_version"] == SCHEMA_VERSION
 
     captured = capsys.readouterr()
     assert "Notebook reproducibility header" in captured.out
     assert "test-experiment" in captured.out
+
+
+@pytest.mark.parametrize(
+    ("clean", "expected"), [(True, "abc123"), (False, "abc123 (uncommitted changes)")]
+)
+def test_kernel_version_marks_uncommitted_kernel_changes(monkeypatch, clean, expected):
+    monkeypatch.setattr(sweep_utils, "_git", lambda *args: "abc123")
+    monkeypatch.setattr(sweep_utils, "_is_clean", lambda pathspec: clean)
+
+    assert sweep_utils._kernel_version() == expected
 
 
 # ---------------------------------------------------------------------------
