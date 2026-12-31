@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from importlib.util import find_spec
 
 import matplotlib
 
@@ -10,16 +11,10 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import pytest
 
-# sweep_utils imports scikit-learn at module level (it's meant to be loaded
-# only from a notebook context, where the "notebook" uv dependency group is
-# already installed) -- skip this whole file gracefully rather than fail
-# collection when running the base test suite without that group.
-pytest.importorskip("sklearn")
-
-import sweep_utils  # noqa: E402
-from simlab._merge import deep_merge  # noqa: E402
-from simlab.runner import SCHEMA_VERSION  # noqa: E402
-from sweep_utils import (  # noqa: E402
+import sweep_utils
+from simlab._merge import deep_merge
+from simlab.runner import SCHEMA_VERSION
+from sweep_utils import (
     between_scenario_variance_share,
     dedupe_scenarios,
     expand_ofat_scenarios,
@@ -29,6 +24,12 @@ from sweep_utils import (  # noqa: E402
     predictability_probe,
     reproducibility_header,
     run_sweep,
+)
+
+# predictability_probe is the only helper that needs scikit-learn, which lives
+# in the optional "notebook" dependency group that CI doesn't install.
+requires_sklearn = pytest.mark.skipif(
+    find_spec("sklearn") is None, reason="needs the notebook dependency group"
 )
 
 BASELINE_CFG = {
@@ -271,6 +272,7 @@ def _synthetic_scenario_rows(
     return pd.DataFrame(rows)
 
 
+@requires_sklearn
 def test_predictability_probe_regression_and_classification_shapes():
     df = _synthetic_scenario_rows()
 
@@ -291,6 +293,7 @@ def test_predictability_probe_regression_and_classification_shapes():
     assert 0.0 <= classification["majority_baseline"] <= 1.0
 
 
+@requires_sklearn
 def test_predictability_probe_skips_constant_binary_target():
     df = _synthetic_scenario_rows()
     df["flag"] = 1  # constant -- nothing for a classifier to learn
@@ -302,6 +305,7 @@ def test_predictability_probe_skips_constant_binary_target():
     assert classification is None
 
 
+@requires_sklearn
 def test_predictability_probe_no_binary_target_skips_classification():
     df = _synthetic_scenario_rows()
 
@@ -312,6 +316,7 @@ def test_predictability_probe_no_binary_target_skips_classification():
     assert classification is None
 
 
+@requires_sklearn
 def test_predictability_probe_drops_na_per_target_independently():
     df = _synthetic_scenario_rows()
     df.loc[df["x"] == 0.0, "z"] = None

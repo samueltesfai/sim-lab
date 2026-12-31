@@ -10,10 +10,11 @@ notebook is expected to use these.
 
 Lives here rather than in ``src/simlab`` because nothing in it is used by the
 CLI or by a single ``execute_run()`` call -- it exists only to orchestrate
-and compare *many* runs for notebook analysis, not a kernel concern. That
-also means scikit-learn is a normal import below rather than a lazy one:
-anywhere this module gets loaded already has the project's "notebook" uv
-dependency group installed.
+and compare *many* runs for notebook analysis, not a kernel concern.
+
+scikit-learn is imported inside :func:`predictability_probe`, its only user,
+so everything else here loads (and is tested in CI) without the "notebook" uv
+dependency group.
 """
 
 from __future__ import annotations
@@ -29,9 +30,6 @@ from typing import Any
 import matplotlib.pyplot as plt
 import pandas as pd
 import yaml
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
-from sklearn.linear_model import LinearRegression, LogisticRegression
-from sklearn.model_selection import GroupKFold, cross_val_score
 
 from simlab._merge import deep_merge
 from simlab.config import validate_config
@@ -344,6 +342,10 @@ def predictability_probe(
         wasn't given or was constant
     :rtype: tuple[pd.DataFrame, dict[str, Any] | None]
     """
+    from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+    from sklearn.linear_model import LinearRegression, LogisticRegression
+    from sklearn.model_selection import GroupKFold, cross_val_score
+
     gkf = GroupKFold(n_splits=n_splits)
 
     regression_results = []
