@@ -1,6 +1,6 @@
 # Investigation notebooks
 
-Each notebook here is one dated, self-contained investigation of the simulation kernel. Notebooks are never edited in place once merged to `main`: a follow-up gets its own `<date>-<slug>.ipynb`, so the series stays a readable history of how the kernel's behavior has evolved.
+Each notebook here is one dated, self-contained investigation of the simulation kernel. Notebooks are never edited in place once merged to `main`: a follow-up gets its own `<date>-<slug>.ipynb`, so the series stays a readable history of how the kernel's behavior has evolved. The exception is a small fix that doesn't change results or conclusions, such as a broken link.
 
 ## Starting a new investigation
 
