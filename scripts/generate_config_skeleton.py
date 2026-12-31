@@ -1,14 +1,13 @@
-"""Render docs/config.md's "Config Structure" YAML skeleton and "Validation
-Rules" table directly from simlab.config_schema, so they can't silently
-drift from the actual schema.
+"""Render docs/config.md's "Config Structure" YAML skeleton, "Validation
+Rules" table, and inline "Field Reference" defaults directly from
+simlab.config_schema, so they can't silently drift from the actual schema.
 
 Run directly to regenerate docs/config.md in place:
 
     python scripts/generate_config_skeleton.py
 
-``render_skeleton()``/``render_validation_rules()`` are also imported by
-tests/test_config_docs.py, which fails if the committed doc doesn't match
-what this script would produce.
+The ``render_*`` functions are also imported by tests/test_config_docs.py,
+which fails if the committed doc doesn't match what this script would produce.
 """
 
 from __future__ import annotations
@@ -237,8 +236,8 @@ def _scalar_defaults(model_cls: type[BaseModel], prefix: str = "") -> dict[str, 
 
 
 def render_reference_defaults() -> dict[str, str]:
-    """Marker name -> replacement text for docs/config_reference.md's
-    inline ``<!-- DEFAULT name -->...<!-- /DEFAULT -->`` spans."""
+    """Marker name -> replacement text for docs/config.md's inline
+    ``<!-- DEFAULT name -->...<!-- /DEFAULT -->`` spans."""
     markers: dict[str, str] = {}
 
     for path, value in _scalar_defaults(WorldObservation, "world.observation").items():
@@ -291,14 +290,10 @@ def main() -> None:
     text = _replace_between_markers(
         text, RULES_BEGIN_MARKER, RULES_END_MARKER, render_validation_rules()
     )
+    text = _apply_inline_markers(text, render_reference_defaults())
     config_md.write_text(text, encoding="utf-8")
 
-    reference_md = docs_dir / "config_reference.md"
-    text = reference_md.read_text(encoding="utf-8")
-    text = _apply_inline_markers(text, render_reference_defaults())
-    reference_md.write_text(text, encoding="utf-8")
-
-    print(f"Regenerated {config_md} and {reference_md}")
+    print(f"Regenerated {config_md}")
 
 
 if __name__ == "__main__":

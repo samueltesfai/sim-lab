@@ -11,9 +11,6 @@ from generate_config_skeleton import (
 )
 
 _CONFIG_MD = Path(__file__).resolve().parent.parent / "docs" / "config.md"
-_CONFIG_REFERENCE_MD = (
-    Path(__file__).resolve().parent.parent / "docs" / "config_reference.md"
-)
 
 
 def _between_markers(text: str, begin: str, end: str) -> str:
@@ -71,7 +68,7 @@ def _committed_reference_defaults() -> dict[str, str]:
     # searching for it from the start of the document (as _between_markers
     # does) can find an earlier field's closing marker instead of this
     # one's -- search for `end` starting from `start` instead.
-    text = _CONFIG_REFERENCE_MD.read_text(encoding="utf-8")
+    text = _CONFIG_MD.read_text(encoding="utf-8")
     committed: dict[str, str] = {}
     for name in render_reference_defaults():
         begin = f"<!-- DEFAULT {name} -->"
@@ -82,8 +79,8 @@ def _committed_reference_defaults() -> dict[str, str]:
     return committed
 
 
-def test_config_reference_defaults_match_generated_output():
-    """docs/config_reference.md's inline <!-- DEFAULT ... --> spans must
+def test_config_md_defaults_match_generated_output():
+    """docs/config.md's inline <!-- DEFAULT ... --> spans must
     match what scripts/generate_config_skeleton.py produces from
     config_schema.py -- if this fails, a default changed without
     regenerating the doc. Run `python scripts/generate_config_skeleton.py`
@@ -93,7 +90,7 @@ def test_config_reference_defaults_match_generated_output():
         name: value.strip() for name, value in render_reference_defaults().items()
     }
     assert _committed_reference_defaults() == expected, (
-        "docs/config_reference.md's default-value markers do not match what "
+        "docs/config.md's default-value markers do not match what "
         "scripts/generate_config_skeleton.py produces from config_schema.py. "
         "Run `python scripts/generate_config_skeleton.py` to update the doc."
     )
