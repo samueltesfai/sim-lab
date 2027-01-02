@@ -10,6 +10,7 @@ from simlab.kernel_types import (
     Action,
     ActionTrace,
     ActionType,
+    HearRecord,
     MemoryType,
     ObservationEvent,
     Snapshot,
@@ -257,6 +258,34 @@ class World:
 
         return observed_ids
 
+    def _deliver_heard_evidence(
+        self, sender_id: int, receiver_id: int, claim_id: int, action_type: ActionType
+    ) -> None:
+        """
+        Deliver one social message, forming a HEAR memory on the receiver.
+
+        :param sender_id: The ID of the agent sending the message
+        :type sender_id: int
+        :param receiver_id: The ID of the agent receiving the message
+        :type receiver_id: int
+        :param claim_id: The ID of the claim the message concerns
+        :type claim_id: int
+        :param action_type: The action that sent the message, recorded on the
+            memory for telemetry
+        :type action_type: ActionType
+        """
+        sender_belief = self.get_agent(sender_id).beliefs[claim_id]
+        evidence = self._generate_heard_evidence(sender_id, claim_id)
+        self.get_agent(receiver_id)._add_memory(
+            tick=self.tick,
+            memory_type=MemoryType.HEAR,
+            source=sender_id,
+            claim_id=claim_id,
+            evidence=evidence,
+            sender_belief=sender_belief,
+            action_type=action_type,
+        )
+
     def _deliver_communicate(self, sender_id: int, receiver_id: int, claim_id: int):
         """
         Handle the reception of a communicated claim from one agent to another,
@@ -272,13 +301,8 @@ class World:
         :param claim_id: The ID of the claim being communicated
         :type claim_id: int
         """
-        evidence = self._generate_heard_evidence(sender_id, claim_id)
-        self.get_agent(receiver_id)._add_memory(
-            tick=self.tick,
-            memory_type=MemoryType.HEAR,
-            source=sender_id,
-            claim_id=claim_id,
-            evidence=evidence,
+        self._deliver_heard_evidence(
+            sender_id, receiver_id, claim_id, ActionType.COMMUNICATE
         )
 
     def _deliver_broadcast(self, sender_id: int, claim_id: int):
@@ -295,13 +319,8 @@ class World:
         :type claim_id: int
         """
         for receiver_id in self.neighbors(sender_id):
-            evidence = self._generate_heard_evidence(sender_id, claim_id)
-            self.get_agent(receiver_id)._add_memory(
-                tick=self.tick,
-                memory_type=MemoryType.HEAR,
-                source=sender_id,
-                claim_id=claim_id,
-                evidence=evidence,
+            self._deliver_heard_evidence(
+                sender_id, receiver_id, claim_id, ActionType.BROADCAST
             )
 
     def _execute_action(self, agent: Agent, action: Action) -> ActionTrace:
@@ -371,6 +390,7 @@ class World:
         num_memory_processing_agents = 0
         num_belief_updating_agents = 0
         num_trust_updating_agents = 0
+        hear_records: list[HearRecord] = []
 
         for agent in self.agents:
             action = agent.choose_action(self)
@@ -386,6 +406,7 @@ class World:
             num_memory_processing_agents += int(update_trace.processed_memory)
             num_belief_updating_agents += int(update_trace.belief_changed)
             num_trust_updating_agents += int(update_trace.trust_changed)
+            hear_records.extend(update_trace.hear_records)
 
         # Create full belief snapshot for all agents and all claims
         beliefs = self.get_agent_beliefs_snapshot()
@@ -402,6 +423,7 @@ class World:
             num_trust_updating_agents=num_trust_updating_agents,
             agent_beliefs=beliefs,
             agent_memory_sizes={agent.id: agent.memory_size for agent in self.agents},
+            hear_records=hear_records,
         )
 
         self.tick += 1

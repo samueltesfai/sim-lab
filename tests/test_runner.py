@@ -489,3 +489,22 @@ def test_execute_run_summary_matches_trajectory(config_path):
         row.num_observations for row in result.telemetry
     )
     assert result.summary.total_runtime_ms >= 0.0
+
+
+def test_keeping_hear_records_does_not_change_the_run(config_path):
+    plain = execute_run(RunRequest(config_path=config_path, steps=30))
+    detailed = execute_run(
+        RunRequest(config_path=config_path, steps=30, keep_hear_records=True)
+    )
+
+    assert plain.hear_records == []
+    assert len(detailed.hear_records) == sum(
+        row.num_hear_processed for row in detailed.telemetry
+    )
+    assert detailed.hear_records
+
+    def rows(result):
+        return [{**row.to_dict(), "step_runtime_ms": None} for row in result.telemetry]
+
+    assert rows(plain) == rows(detailed)
+    assert plain.metadata.run_spec_fingerprint == detailed.metadata.run_spec_fingerprint

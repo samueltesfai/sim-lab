@@ -4,7 +4,7 @@ import argparse
 import hashlib
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Any
 
@@ -14,6 +14,7 @@ from simlab.config import (
     load_config,
 )
 from simlab.config_schema import SimConfig
+from simlab.kernel_types import HearRecord
 from simlab.run_analysis import (
     RunSummary,
     compute_run_summary,
@@ -29,6 +30,8 @@ class RunRequest:
     config_path: str
     steps: int
     run_id: str | None = None
+    # Return one HearRecord per social message in RunResult.hear_records
+    keep_hear_records: bool = False
 
     def __post_init__(self) -> None:
         # bool is an int subclass, so steps=True would otherwise pass.
@@ -60,6 +63,8 @@ class RunResult:
     scenario: dict[str, float | int]
     summary: RunSummary
     telemetry: list[TelemetryRow]
+    # Empty unless requested. In memory only: not part of the run artifacts.
+    hear_records: list[HearRecord] = field(default_factory=list)
 
 
 def _normalize_for_fingerprint(data: Any) -> Any:
@@ -160,9 +165,11 @@ def execute_run(request: RunRequest) -> RunResult:
     and a run summary aggregating the full trajectory into initial/final
     state, activity totals, and a conservative set of outcome labels.
 
-    :param request: The config path, step count, and optional run id
+    :param request: The config path, step count, optional run id, and whether to
+        keep per-message social evidence records
     :type request: RunRequest
-    :return: Metadata, scenario features, run summary, and full telemetry
+    :return: Metadata, scenario features, run summary, full telemetry, and any
+        requested social evidence records
     :rtype: RunResult
     """
     cfg = load_config(request.config_path)
@@ -178,7 +185,7 @@ def execute_run(request: RunRequest) -> RunResult:
         }
     )
 
-    telemetry = Telemetry()
+    telemetry = Telemetry(keep_hear_records=request.keep_hear_records)
     initial_row = telemetry.record_initial(world)
     scenario = extract_scenario_features(world, initial_row, cfg)
 
@@ -214,6 +221,7 @@ def execute_run(request: RunRequest) -> RunResult:
         scenario=scenario,
         summary=summary,
         telemetry=telemetry.history,
+        hear_records=telemetry.hear_records,
     )
 
 
