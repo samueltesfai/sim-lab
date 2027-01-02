@@ -32,6 +32,10 @@ and CLI), see [`docs/config.md`](config.md).
   - [Memory backlog](#memory-backlog)
   - [Update equation](#update-equation)
   - [Learning-rate calculation](#learning-rate-calculation)
+- [Social Telemetry](#social-telemetry)
+  - [Message records](#message-records)
+  - [Per-tick fields](#per-tick-fields)
+  - [Trust variance](#trust-variance)
 - [Current Model Behavior](#current-model-behavior)
 - [Current Limitations](#current-limitations)
 
@@ -82,6 +86,8 @@ The `Snapshot` contains:
   had a belief value change, and how many had a trust value change this tick.
   These can diverge — a HEAR memory rejected by bounded confidence can still
   update trust without moving belief (see [Trust](#trust)).
+- one `HearRecord` per social message processed this tick (see
+  [Social Telemetry](#social-telemetry))
 
 The snapshot is consumed by visualization and other external tooling but does
 not affect simulation behavior.
@@ -213,6 +219,9 @@ A `Memory` contains:
 - `source`: originating agent id, if applicable
 - `claim_id`: claim the memory concerns
 - `evidence`: scalar support value in `[0, 1]`
+- `sender_belief`, `action_type`: for `HEAR` only, the sender's belief before
+  hearing noise and the action that sent the message. Kept for telemetry;
+  agents never act on them.
 
 Memories store already-formed evidence. Evidence is produced by the world
 (observation/verification) or by social interaction (hearing) and encoded by the
@@ -545,6 +554,93 @@ accepted for belief updating.
 With the default parameters (see [config.md](config.md)) verification is
 strongest, observation is moderate, and social hearing is weakest and
 trust-modulated.
+
+---
+
+## Social Telemetry
+
+Telemetry measures what each social message did. It only observes: it draws no
+random numbers and nothing in the kernel reads it back.
+
+Every message is processed in the tick it is delivered, so there is no separate
+delivery count. Bounded confidence is the only reason a message is rejected.
+
+### Message records
+
+Each processed message produces a `HearRecord` with the sender, receiver, claim,
+action type, the sender's belief before noise, the evidence received after
+noise, and the recipient's belief and trust before and after. It also provides:
+
+- `accepted`: whether the received evidence was within the confidence bound. An
+  accepted message can still leave the belief unchanged.
+- `accepted_without_noise`: the same test on the sender's belief before noise.
+- `effective_learning_rate`: the rate applied, or `None` if rejected.
+- `belief_delta`, `trust_delta`: signed changes.
+- `truth_error_reduction(truth)`: how much closer to the truth the recipient
+  moved. Negative means further away.
+
+Records are not kept by default, since they grow with the number of messages.
+To keep them, for example to load into a DataFrame:
+
+```python
+from dataclasses import asdict
+
+result = execute_run(
+    RunRequest(config_path="configs/default.yaml", steps=300, keep_hear_records=True)
+)
+rows = [asdict(record) for record in result.hear_records]
+```
+
+`asdict` includes the stored fields only, not the deltas or the truth error
+reduction. Records stay in memory; `simlab-run` does not write them to disk.
+
+### Per-tick fields
+
+These are always recorded, in `TelemetryRow` and `trajectory.csv`. They are
+counts and sums, so rates and means can be computed over any period.
+
+| Field | Meaning |
+| --- | --- |
+| `num_hear_processed` | Messages processed (equal to messages delivered) |
+| `num_hear_accepted`, `num_hear_rejected` | Messages by outcome |
+| `num_hear_belief_changed` | Messages that moved a belief |
+| `hear_abs_delta_sum` | Sum of absolute belief changes |
+| `num_hear_truth_improving`, `num_hear_truth_worsening` | Messages that moved the recipient closer to, or further from, the truth |
+| `hear_truth_error_reduction_sum` | Sum of signed truth error reductions |
+| `num_hear_noise_enabled_acceptance` | Accepted only because of hearing noise |
+| `num_hear_noise_prevented_acceptance` | Rejected only because of hearing noise |
+| `num_trust_updates` | Nonzero trust changes; repeats of one relationship count separately |
+| `trust_abs_delta_sum`, `trust_delta_sum` | Sums of absolute and signed trust changes |
+| `max_abs_trust_delta` | Largest single absolute trust change |
+| `trust_variance_within`, `trust_variance_between` | See [Trust variance](#trust-variance) |
+
+The noise counts compare single decisions with the recipient's belief held
+fixed. They do not say how a whole run would have gone without noise.
+
+### Trust variance
+
+`trust_std` pools every trust value, which mixes two kinds of variation. The
+variance fields separate them:
+
+- `trust_variance_within`: how differently an agent trusts its own sources
+- `trust_variance_between`: how much agents differ in their average trust
+
+With `n_i` entries, mean `mu_i` and variance `var_i` for agent `i`, and `N`
+entries with mean `mu` overall:
+
+```text
+within  = sum(n_i * var_i) / N
+between = sum(n_i * (mu_i - mu)^2) / N
+trust_std^2 = within + between
+```
+
+Both are population variances, in squared trust units. Agents count in
+proportion to their number of entries, as they do in `trust_std`.
+
+Only realized entries count: those created when an agent accepts a message from
+a source or updates its trust in it. Agents with none are excluded, an agent
+with one contributes nothing to `within`, and both fields are `0.0` when no
+entries exist.
 
 ---
 

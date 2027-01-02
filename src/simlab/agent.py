@@ -10,6 +10,7 @@ from simlab.kernel_types import (
     Action,
     ActionType,
     AgentUpdateTrace,
+    HearRecord,
     Memory,
     MemoryProcessTrace,
     MemoryType,
@@ -117,6 +118,8 @@ class Agent:
         claim_id: int,
         evidence: float,
         source: int | None = None,
+        sender_belief: float | None = None,
+        action_type: ActionType | None = None,
     ) -> None:
         """
         Add a memory to the agent's memory list.
@@ -141,6 +144,12 @@ class Agent:
         :type evidence: float
         :param source: The ID of the source agent for the memory (if applicable)
         :type source: int | None
+        :param sender_belief: For HEAR, the source's belief before hearing noise
+            (telemetry only)
+        :type sender_belief: float | None
+        :param action_type: For HEAR, the action that sent the message
+            (telemetry only)
+        :type action_type: ActionType | None
         """
         memory = Memory(
             id=len(self.memory),
@@ -149,6 +158,8 @@ class Agent:
             source=source,
             claim_id=claim_id,
             evidence=evidence,
+            sender_belief=sender_belief,
+            action_type=action_type,
         )
         self.memory.append(memory)
 
@@ -381,6 +392,8 @@ class Agent:
             mem_trace = self._process_memory(self.memory[self._mem_cursor])
             trace.belief_changed |= mem_trace.belief_changed
             trace.trust_changed |= mem_trace.trust_changed
+            if mem_trace.hear_record is not None:
+                trace.hear_records.append(mem_trace.hear_record)
             self._mem_cursor += 1
         return trace
 
@@ -399,10 +412,14 @@ class Agent:
         belief_before = self.beliefs[mem.claim_id]
 
         accepted = (
-            self._should_accept_heard_memory(mem, belief_before)
+            self._within_confidence_bound(mem.evidence, belief_before)
             if mem.type == MemoryType.HEAR
             else None
         )
+
+        # Read without indexing: indexing would create the trust entry, which
+        # would change the realized-trust statistics.
+        trust_before = self.trust.get(mem.source, self.default_trust)
 
         lr = clamp(self._effective_learning_rate(mem, belief_before, accepted))
         belief_after = clamp(belief_before + lr * (mem.evidence - belief_before))
@@ -414,9 +431,33 @@ class Agent:
                 mem, belief_before, accepted
             )
 
+        hear_record = None
+        if mem.type == MemoryType.HEAR and mem.source is not None:
+            hear_record = HearRecord(
+                tick=mem.timestamp,
+                sender_id=mem.source,
+                receiver_id=self.id,
+                claim_id=mem.claim_id,
+                action_type=mem.action_type,
+                sender_belief=mem.sender_belief,
+                received_evidence=mem.evidence,
+                belief_before=belief_before,
+                belief_after=belief_after,
+                accepted=accepted,
+                accepted_without_noise=(
+                    self._within_confidence_bound(mem.sender_belief, belief_before)
+                    if mem.sender_belief is not None
+                    else None
+                ),
+                effective_learning_rate=lr if accepted else None,
+                trust_before=trust_before,
+                trust_after=self.trust.get(mem.source, self.default_trust),
+            )
+
         return MemoryProcessTrace(
             belief_changed=belief_after != belief_before,
             trust_changed=trust_changed,
+            hear_record=hear_record,
         )
 
     def _effective_learning_rate(
@@ -433,7 +474,7 @@ class Agent:
         :param belief_before: The agent's belief for the claim before this update
         :type belief_before: float
         :param accepted: For HEAR memories, whether bounded confidence accepted
-            the evidence (see ``_should_accept_heard_memory``); unused otherwise.
+            the evidence (see ``_within_confidence_bound``); unused otherwise.
         :type accepted: bool | None
         :return: Raw (unclamped) effective learning rate
         :rtype: float
@@ -450,18 +491,18 @@ class Agent:
             case _:
                 return 0.0
 
-    def _should_accept_heard_memory(self, mem: Memory, belief_before: float) -> bool:
+    def _within_confidence_bound(self, evidence: float, belief_before: float) -> bool:
         """
         Return True when heard evidence is within the agent's confidence bound.
 
-        :param mem: The HEAR memory being evaluated
-        :type mem: Memory
+        :param evidence: The heard evidence being evaluated
+        :type evidence: float
         :param belief_before: The agent's belief for the claim before this update
         :type belief_before: float
-        :return: True if the memory is within the confidence bound
+        :return: True if the evidence is within the confidence bound
         :rtype: bool
         """
-        distance = abs(mem.evidence - belief_before)
+        distance = abs(evidence - belief_before)
         return distance <= self.social_confidence_bound
 
     def _update_trust_from_heard_memory(

@@ -5,7 +5,7 @@ import csv
 import json
 import math
 
-from simlab.kernel_types import Snapshot
+from simlab.kernel_types import HearRecord, Snapshot
 from simlab.world import World
 
 
@@ -77,6 +77,41 @@ class TelemetryRow:
     # ---------------------------------------------------------------------
     step_runtime_ms: float | None = None
 
+    # The fields below come last, with defaults, so that existing exports keep
+    # their column order and existing constructors keep working.
+
+    # ---------------------------------------------------------------------
+    # Social evidence
+    # Each HEAR memory counts once. Every message is processed in the tick it
+    # is delivered, so num_hear_processed is also the number delivered.
+    # Truth counts and sums compare each message's recipient before and after.
+    # ---------------------------------------------------------------------
+    num_hear_processed: int = 0  # accepted + rejected
+    num_hear_accepted: int = 0  # evidence within the confidence bound
+    num_hear_rejected: int = 0
+    num_hear_belief_changed: int = 0  # accepted does not imply changed
+    hear_abs_delta_sum: float = 0.0  # summed |belief change|
+    num_hear_truth_improving: int = 0
+    num_hear_truth_worsening: int = 0
+    hear_truth_error_reduction_sum: float = 0.0  # signed; > 0 means improved
+    # Messages whose accept/reject outcome hearing noise flipped, holding the
+    # recipient's belief fixed.
+    num_hear_noise_enabled_acceptance: int = 0
+    num_hear_noise_prevented_acceptance: int = 0
+
+    # ---------------------------------------------------------------------
+    # Trust updates
+    # Each nonzero change counts, including repeats of one relationship.
+    # ---------------------------------------------------------------------
+    num_trust_updates: int = 0
+    trust_abs_delta_sum: float = 0.0
+    trust_delta_sum: float = 0.0
+    max_abs_trust_delta: float = 0.0
+
+    # trust_std ** 2 == trust_variance_within + trust_variance_between
+    trust_variance_within: float = 0.0  # spread across one agent's own senders
+    trust_variance_between: float = 0.0  # spread of agents' average trust
+
     def to_dict(self) -> dict[str, int | float | None]:
         return {
             "tick": self.tick,
@@ -102,6 +137,22 @@ class TelemetryRow:
             "mean_trust": self.mean_trust,
             "trust_std": self.trust_std,
             "step_runtime_ms": self.step_runtime_ms,
+            "num_hear_processed": self.num_hear_processed,
+            "num_hear_accepted": self.num_hear_accepted,
+            "num_hear_rejected": self.num_hear_rejected,
+            "num_hear_belief_changed": self.num_hear_belief_changed,
+            "hear_abs_delta_sum": self.hear_abs_delta_sum,
+            "num_hear_truth_improving": self.num_hear_truth_improving,
+            "num_hear_truth_worsening": self.num_hear_truth_worsening,
+            "hear_truth_error_reduction_sum": self.hear_truth_error_reduction_sum,
+            "num_hear_noise_enabled_acceptance": self.num_hear_noise_enabled_acceptance,
+            "num_hear_noise_prevented_acceptance": self.num_hear_noise_prevented_acceptance,
+            "num_trust_updates": self.num_trust_updates,
+            "trust_abs_delta_sum": self.trust_abs_delta_sum,
+            "trust_delta_sum": self.trust_delta_sum,
+            "max_abs_trust_delta": self.max_abs_trust_delta,
+            "trust_variance_within": self.trust_variance_within,
+            "trust_variance_between": self.trust_variance_between,
         }
 
     def format_cli(self) -> str:
@@ -137,7 +188,23 @@ class TelemetryRow:
 
 
 class Telemetry:
-    def __init__(self, *, keep_history: bool = True, max_history: int | None = None):
+    def __init__(
+        self,
+        *,
+        keep_history: bool = True,
+        max_history: int | None = None,
+        keep_hear_records: bool = False,
+    ):
+        """
+        :param keep_history: Keep every recorded row in ``history``
+        :type keep_history: bool
+        :param max_history: Keep only this many of the most recent rows
+        :type max_history: int | None
+        :param keep_hear_records: Also keep every message's ``HearRecord`` in
+            ``hear_records``. Off by default because it grows with the number
+            of messages; ``max_history`` does not limit it.
+        :type keep_hear_records: bool
+        """
         if max_history is not None and max_history < 1:
             raise ValueError("max_history must be >= 1 or None")
 
@@ -146,6 +213,8 @@ class Telemetry:
 
         self.latest: TelemetryRow | None = None
         self.history: list[TelemetryRow] = []
+        self.keep_hear_records = keep_hear_records
+        self.hear_records: list[HearRecord] = []
         self._previous_beliefs: dict[int, dict[int, float]] | None = None
 
     @staticmethod
@@ -285,6 +354,81 @@ class Telemetry:
         return mean, math.sqrt(var)
 
     @staticmethod
+    def _trust_variance_components(agents: list) -> tuple[float, float]:
+        """
+        Split the variance of realized trust entries into two parts.
+
+        - within: how differently an agent trusts its own sources
+        - between: how much agents differ in their average trust
+
+        Both are population variances over the same entries as
+        ``_trust_stats``, in squared trust units. Each agent is weighted by its
+        number of realized entries, so the parts sum to ``trust_std ** 2``.
+        Agents with no realized entries are excluded.
+
+        :param agents: The agents whose trust is measured
+        :type agents: list
+        :return: (within-agent variance, between-agent variance)
+        :rtype: tuple[float, float]
+        """
+        groups = [list(agent.trust.values()) for agent in agents if agent.trust]
+        if not groups:
+            return 0.0, 0.0
+
+        total = sum(len(vals) for vals in groups)
+        pooled_mean = sum(sum(vals) for vals in groups) / total
+        within = 0.0
+        between = 0.0
+        for vals in groups:
+            mean = sum(vals) / len(vals)
+            within += sum((x - mean) ** 2 for x in vals)
+            between += len(vals) * (mean - pooled_mean) ** 2
+        return within / total, between / total
+
+    @staticmethod
+    def _hear_stats(
+        records: list[HearRecord], truths: dict[int, bool]
+    ) -> dict[str, int | float]:
+        """
+        Aggregate one tick's social messages into telemetry fields.
+
+        Trust updates are included because processing a HEAR memory is the only
+        thing that changes trust.
+
+        :param records: The tick's records, one per processed message
+        :type records: list[HearRecord]
+        :param truths: Ground truth per claim
+        :type truths: dict[int, bool]
+        :return: ``TelemetryRow`` field name -> value
+        :rtype: dict[str, int | float]
+        """
+        accepted = sum(r.accepted for r in records)
+        belief_deltas = [r.belief_delta for r in records]
+        reductions = [r.truth_error_reduction(truths[r.claim_id]) for r in records]
+        trust_deltas = [r.trust_delta for r in records]
+
+        return {
+            "num_hear_processed": len(records),
+            "num_hear_accepted": accepted,
+            "num_hear_rejected": len(records) - accepted,
+            "num_hear_belief_changed": sum(d != 0 for d in belief_deltas),
+            "hear_abs_delta_sum": sum((abs(d) for d in belief_deltas), 0.0),
+            "num_hear_truth_improving": sum(g > 0 for g in reductions),
+            "num_hear_truth_worsening": sum(g < 0 for g in reductions),
+            "hear_truth_error_reduction_sum": sum(reductions, 0.0),
+            "num_hear_noise_enabled_acceptance": sum(
+                r.accepted and r.accepted_without_noise is False for r in records
+            ),
+            "num_hear_noise_prevented_acceptance": sum(
+                not r.accepted and r.accepted_without_noise is True for r in records
+            ),
+            "num_trust_updates": sum(d != 0 for d in trust_deltas),
+            "trust_abs_delta_sum": sum((abs(d) for d in trust_deltas), 0.0),
+            "trust_delta_sum": sum(trust_deltas, 0.0),
+            "max_abs_trust_delta": max((abs(d) for d in trust_deltas), default=0.0),
+        }
+
+    @staticmethod
     def _delta_stats(
         before: dict[int, dict[int, float]] | None,
         after: dict[int, dict[int, float]],
@@ -366,6 +510,9 @@ class Telemetry:
             agent_beliefs, world.truths
         )
         mean_trust, trust_std = self._trust_stats(world.agents)
+        trust_variance_within, trust_variance_between = self._trust_variance_components(
+            world.agents
+        )
 
         # -----------------------------------------------------------------
         # 6. Initial baseline row
@@ -395,6 +542,8 @@ class Telemetry:
             mean_trust=mean_trust,
             trust_std=trust_std,
             step_runtime_ms=None,
+            trust_variance_within=trust_variance_within,
+            trust_variance_between=trust_variance_between,
         )
 
         self.latest = row
@@ -464,6 +613,9 @@ class Telemetry:
             snapshot.agent_beliefs, world.truths
         )
         mean_trust, trust_std = self._trust_stats(world.agents)
+        trust_variance_within, trust_variance_between = self._trust_variance_components(
+            world.agents
+        )
 
         # -----------------------------------------------------------------
         # 5. Event/action counts + runtime
@@ -492,9 +644,15 @@ class Telemetry:
             mean_trust=mean_trust,
             trust_std=trust_std,
             step_runtime_ms=step_runtime_ms,
+            **self._hear_stats(snapshot.hear_records, world.truths),
+            trust_variance_within=trust_variance_within,
+            trust_variance_between=trust_variance_between,
         )
 
         self.latest = row
+
+        if self.keep_hear_records:
+            self.hear_records.extend(snapshot.hear_records)
 
         if self.keep_history:
             self.history.append(row)
